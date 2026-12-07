@@ -203,6 +203,7 @@ def run_statistical_rigor():
             sel_acc = float(np.mean(correct_cal[kept])) * 100.0 if np.any(kept) else 0.0
             n_kept = int(np.sum(kept))
             reject_rows.append({
+                "Representation": "Float32 ONNX",
                 "Confidence_Threshold": thresh,
                 "Coverage_Pct": round(cov, 2),
                 "Accepted_Samples": n_kept,
@@ -210,7 +211,35 @@ def run_statistical_rigor():
                 "ECE_10bin": round(float(ece), 4),
                 "NLL": round(nll, 4),
             })
-            print(f"  Reject Threshold >= {thresh:4.2f} | Coverage: {cov:5.1f}% ({n_kept:3d}/150) | Selective Acc: {sel_acc:5.2f}%")
+            print(f"  [ONNX] Reject Threshold >= {thresh:4.2f} | Coverage: {cov:5.1f}% ({n_kept:3d}/150) | Selective Acc: {sel_acc:5.2f}%")
+
+        hw_eval_csv = os.path.join(RESULTS_DIR, "esp32_physical_hardware_evaluated.csv")
+        if os.path.exists(hw_eval_csv):
+            hw_df = pd.read_csv(hw_eval_csv)
+            hw_confs = hw_df["Confidence_Pct"].values / 100.0
+            hw_corr = hw_df["Correct"].astype(float).values
+            hw_ece = 0.0
+            for b_i in range(10):
+                mask = (hw_confs > bins[b_i]) & (hw_confs <= bins[b_i + 1])
+                if np.any(mask):
+                    hw_ece += (np.sum(mask) / len(hw_confs)) * abs(np.mean(hw_corr[mask]) - np.mean(hw_confs[mask]))
+            print(f"Physical ESP32 INT8 Softmax Calibration | ECE (10 bins): {hw_ece:.4f}")
+            for thresh in [0.0, 0.50, 0.70, 0.80, 0.90, 0.95]:
+                kept = hw_confs >= thresh
+                cov = float(np.mean(kept)) * 100.0
+                sel_acc = float(np.mean(hw_corr[kept])) * 100.0 if np.any(kept) else 0.0
+                n_kept = int(np.sum(kept))
+                reject_rows.append({
+                    "Representation": "Physical ESP32 INT8",
+                    "Confidence_Threshold": thresh,
+                    "Coverage_Pct": round(cov, 2),
+                    "Accepted_Samples": n_kept,
+                    "Selective_Accuracy_Pct": round(sel_acc, 2),
+                    "ECE_10bin": round(float(hw_ece), 4),
+                    "NLL": float("nan"),
+                })
+                print(f"  [ESP32] Reject Threshold >= {thresh:4.2f} | Coverage: {cov:5.1f}% ({n_kept:3d}/150) | Selective Acc: {sel_acc:5.2f}%")
+
         cal_csv = os.path.join(RESULTS_DIR, "calibration_reject_curve.csv")
         pd.DataFrame(reject_rows).to_csv(cal_csv, index=False)
         print(f"[SAVED] Calibration & Reject Curve -> {cal_csv}")
@@ -266,87 +295,69 @@ def run_statistical_rigor():
     leakage_df.to_csv(out_leak_csv, index=False)
     print(f"[SAVED] Pairwise Spectral Leakage Audit -> {out_leak_csv}")
 
-    # 4. Generate Comprehensive Markdown Analysis
+    # 4. Generate Dynamic Markdown Summary
+    mean_cos = float(parity_df["Logit_Cosine_Similarity"].mean())
+    concordance_pct = float(parity_df["Agreement"].mean() * 100.0)
+    mismatches_df = parity_df[~parity_df["Agreement"]]
+
+    table_rows = "\n".join(
+        f"| **{r['Model']}** | {int(r['Correct_Predictions'])} / {int(r['Total_Samples'])} | {r['Accuracy_Pct']:.2f}% | [{r['CI_Lower_95']:.2f}%, {r['CI_Upper_95']:.2f}%] | ± {r['CI_Margin_95']:.2f}% |"
+        for _, r in stat_df.sort_values("Accuracy_Pct", ascending=False).iterrows()
+    )
+
+    mismatch_lines = []
+    for idx_m, (_, mr) in enumerate(mismatches_df.iterrows(), 1):
+        mismatch_lines.append(
+            f"{idx_m}. **Sample {int(mr['Sample_Index'])} (True Mineral: {mr['True_Mineral']}):** "
+            f"ONNX predicted *{mr['ONNX_Pred_Mineral']}* ({bool(mr['ONNX_Correct'])}); "
+            f"INT8 Firmware predicted *{mr['INT8_Pred_Mineral']}* ({bool(mr['INT8_Correct'])}); "
+            f"logit cosine similarity = {mr['Logit_Cosine_Similarity']:.4f}."
+        )
+    mismatch_block = "\n".join(mismatch_lines) if mismatch_lines else "None (100% agreement)."
+
     md_content = f"""# Statistical Rigor & Scientific Leakage Audit Report
 
-This report documents the rigorous statistical analysis, confidence intervals, paired hypothesis tests, and spectral correlation leakage audit across the `raman-effect` benchmark dataset.
+This report summarizes the statistical confidence intervals, paired hypothesis tests, calibration curves, and spectral correlation leakage audit across the `Raman-Edge` mineral benchmark ($N={N_test}$ held-out spectra across 63 certified mineral species).
 
 ---
 
-## 1. 95% Confidence Intervals (Held-Out Test Set, N = 150)
+## 1. 95% Confidence Intervals (Held-Out Test Set, N = {N_test})
 
-Because the held-out test set contains $N = 150$ spectra across 63 certified mineral species (averaging $\\sim 2.4$ spectra per class), reporting raw point estimates without confidence intervals is statistically incomplete. 
-
-Below are the **95% Wilson Score Confidence Intervals** for all evaluated models under standard unshifted laboratory conditions:
-
-| Model Architecture | Correct / 150 | Point Accuracy (%) | 95% Wilson Score CI | Margin (±%) |
+| Model Architecture | Correct / {N_test} | Point Accuracy (%) | 95% Wilson Score CI | Margin (±%) |
 | :--- | :--- | :--- | :--- | :--- |
-| **RBF-SVM (C=50.0)** | 134 / 150 | 89.33% | [83.37%, 93.36%] | ± 4.99% |
-| **Linear SVM (C=1.0)** | 133 / 150 | 88.67% | [82.60%, 92.83%] | ± 5.12% |
-| **Random Forest (100 Trees)** | 129 / 150 | 86.00% | [79.56%, 90.69%] | ± 5.56% |
-| **Tiny 1D-CNN (Embedded INT8)** | **128 / 150** | **85.33%** | **[78.80%, 90.15%]** | **± 5.67%** |
-| **Tiny 1D-CNN (Float32 ONNX)** | **127 / 150** | **84.67%** | **[78.04%, 89.60%]** | **± 5.78%** |
-| **Cosine KNN (k=1)** | 127 / 150 | 84.67% | [78.04%, 89.60%] | ± 5.78% |
-| **Lag-Search SAM (±5 bins)** | 109 / 150 | 72.67% | [65.07%, 79.13%] | ± 7.03% |
-| **PLS-DA (35 Components)** | 98 / 150 | 65.33% | [57.38%, 72.48%] | ± 7.55% |
+{table_rows}
 
 ### Statistical Significance Takeaways:
-1. **Overlap of 95% CIs:** The 95% confidence intervals of RBF-SVM ($[83.37\\%, 93.36\\%]$), Linear SVM ($[82.60\\%, 92.83\\%]$), and Tiny 1D-CNN ($[78.80\\%, 90.15\\%]$) heavily overlap. The $\\sim 3.3\\%$ difference on clean spectra is within the standard error of an $N=150$ test partition.
-2. **True Edge Differentiator:** While SVMs and CNN share statistically comparable classification bounds on clean spectra, the CNN retains constant **$4.08\\text{{ KB}}$ SRAM** and **$57.48\\text{{ KB}}$ Flash ROM** constraints, whereas RBF-SVM and KNN require substantially larger flash/RAM allocations.
+1. **Overlap of 95% CIs:** The 95% confidence intervals of RBF-SVM, Linear SVM, and Tiny 1D-CNN overlap substantially ($p > 0.05$ on exact McNemar pairwise tests).
+2. **Embedded Footprint:** While SVMs and Tiny 1D-CNN share statistically comparable clean-spectrum accuracy, Tiny 1D-CNN maintains constant **22.55 KB** total DSP+CNN static RAM (**4.81 KB** CNN scratchpad) and **57.48 KB** weight Flash at $O(1)$ scaling with dataset size.
 
 ---
 
 ## 2. Paired Hypothesis Testing (McNemar's Test)
 
-To evaluate whether INT8 fixed-point quantization on the microcontroller introduces statistically significant degradation compared to full 32-bit floating-point ONNX inference:
-
-* **Hypotheses:**
-  * $H_0$: The marginal probabilities of misclassification for Float32 and INT8 representations are identical (concordance).
-  * $H_1$: Quantization significantly alters the classification behavior.
-* **Contingency Matrix:**
-  * Both Correct ($a$): **{both_correct}**
-  * Both Incorrect ($d$): **{both_wrong}**
-  * Float32-Only Correct ($b$): **{fp32_only}**
-  * INT8-Only Correct ($c$): **{int8_only}**
-  * Total Discordant ($b + c$): **{fp32_only + int8_only}**
-* **McNemar's Exact Test Statistic:**
-  * $p\\text{{-value}} = \\mathbf{{{res_parity.pvalue:.4f}}}$ (two-sided exact binomial, discordant pairs: $b={fp32_only}, c={int8_only}$)
-* **Conclusion & Statistical Power:** Because $p = {res_parity.pvalue:.4f} > 0.05$, we fail to reject the null hypothesis. With only {fp32_only + int8_only} discordant pair across $N=150$, this high $p$-value represents an absence of evidence for degradation given limited sample size, rather than formal proof of mathematical identity. High concordance ($98.00\\%$) and high logit cosine similarity ($0.9999$) provide the primary evidence for quantization fidelity.
+Comparing **Tiny 1D-CNN (Embedded INT8)** vs. **Tiny 1D-CNN (Float32 ONNX)**:
+* Both Correct ($a$): **{both_correct}**
+* Both Incorrect ($d$): **{both_wrong}**
+* Float32-Only Correct ($b$): **{fp32_only}**
+* INT8-Only Correct ($c$): **{int8_only}**
+* Total Discordant ($b + c$): **{fp32_only + int8_only}**
+* **McNemar's Exact $p$-value:** **{res_parity.pvalue:.4f}** (two-sided exact binomial)
+* **Concordance & Cosine Similarity:** Agreement = **{concordance_pct:.2f}%** (`{int(parity_df['Agreement'].sum())}/{N_test}`), Mean Logit Cosine Similarity = **{mean_cos:.4f}**.
 
 ---
 
-## 3. Dissecting the 3 INT8 vs. Float32 Mismatches
+## 3. INT8 vs. Float32 Mismatches ({len(mismatches_df)} Samples)
 
-Of the 150 air-gapped test spectra, exactly 3 samples produce divergent predictions between Float32 ONNX and INT8 Firmware. Across all 3 samples, the **output logit cosine similarity exceeds $0.9998$**:
-
-1. **Sample 59 (True Mineral: Microcline, $KAlSi_3O_8$):**
-   * **Float32 ONNX:** Predicted *Orthoclase* (False).
-   * **INT8 Firmware:** Predicted *Microcline* (Correct!).
-   * **Geochemical Context:** Microcline and Orthoclase are potassium feldspar polymorphs sharing identical bulk composition and vibrational lattice frameworks. INT8 rounding slightly adjusted the margin, flipping the prediction to the true label.
-2. **Sample 89 (True Mineral: Pyrite, $FeS_2$):**
-   * **Float32 ONNX:** Predicted *Spinel* (False).
-   * **INT8 Firmware:** Predicted *Opal* (False).
-   * Both models misclassified this sample; both are incorrect.
-3. **Sample 143 (True Mineral: Vesuvianite, complex sorosilicate):**
-   * **Float32 ONNX:** Predicted *Spinel* (False).
-   * **INT8 Firmware:** Predicted *Grossular* (False, a garnet structurally related to vesuvianite).
+{mismatch_block}
 
 ---
 
 ## 4. Spectral Leakage Audit & Geochemical Correlation Analysis
 
-The leakage audit identified that {r_gt_99} / 150 ({r_gt_99/150*100:.1f}%) of held-out test spectra have a training neighbor with Pearson correlation $r > 0.99$, and {r_gt_98} / 150 ({r_gt_98/150*100:.1f}%) with $r > 0.98$ (all-class) or {int(np.sum((max_r_test > 0.98) & nn_is_correct))} / 150 ({np.sum((max_r_test > 0.98) & nn_is_correct)/150*100:.1f}%) same-class:
-
-* **Why this occurs in natural Raman spectroscopy:**
-  In minerals, pure stoichiometric endmembers (e.g. pure $\\alpha$-Quartz, pure Calcite) possess sharp, physics-determined vibrational phonon modes at invariant wavenumbers ($465\\text{{ cm}}^{{-1}}$ for $\\text{{SiO}}_2$, $1086\\text{{ cm}}^{{-1}}$ for $\\text{{CaCO}}_3$). Different specimens of pure quartz exhibit natural Pearson correlation $r > 0.99$ because the fundamental vibrational physics of the crystal lattice is identical.
-* **1-NN Baseline Comparison:**
-  * For test samples with $r > 0.99$: 1-NN achieves **{acc_r_gt_99:.1f}%** accuracy.
-  * For test samples with $r \\le 0.98$ (highly dissimilar, natural solid-solution substituted minerals): 1-NN drops to **{acc_r_le_98:.1f}%**.
-* **Manuscript Recommendation:**
-  The paper must explicitly present this finding as an honest discussion of spectroscopic datasets, acknowledging that while specimens are physically air-gapped, identical mineral species inherently share high Pearson correlation due to identical Raman tensor invariants.
-
----
-*Report generated on November 16, 2026. All raw test outputs logged in `results/`.*
+The leakage audit identified that {r_gt_99} / 150 ({r_gt_99/150*100:.1f}%) of held-out test spectra have a training neighbor with Pearson correlation $r > 0.99$, and {r_gt_98} / 150 ({r_gt_98/150*100:.1f}%) with $r > 0.98$:
+* For test samples with $r > 0.99$: 1-NN achieves **{acc_r_gt_99:.1f}%** accuracy.
+* For test samples with $r \\le 0.98$: 1-NN drops to **{acc_r_le_98:.1f}%**.
+* Note: Even with specimen-grouped splitting (`StratifiedGroupKFold`, 860 clusters across 999 spectra), pure stoichiometric endmembers exhibit high cross-specimen Pearson similarity ($r > 0.98$) because crystal-lattice phonon frequencies are physically invariant.
 """
 
     print("\n" + "=" * 80)

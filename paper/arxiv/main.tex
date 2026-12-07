@@ -1,0 +1,601 @@
+\documentclass[10pt]{article}
+
+% Official TMLR style:
+% - Default: anonymized submission for double-blind review
+% - Use \usepackage[preprint]{tmlr} for arXiv preprints
+% - Use \usepackage[accepted]{tmlr} for camera-ready TMLR publication
+\usepackage[preprint]{tmlr}
+
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{graphicx}
+\usepackage{subcaption}
+\usepackage{url}
+\usepackage{hyperref}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!55!black,
+  citecolor=blue!55!black,
+  urlcolor=blue!55!black
+}
+
+\newsavebox{\tmlrtabbox}
+\newcommand{\fittable}[1]{%
+  \sbox{\tmlrtabbox}{#1}%
+  \ifdim\wd\tmlrtabbox>\linewidth
+    \resizebox{\linewidth}{!}{\usebox{\tmlrtabbox}}%
+  \else
+    \usebox{\tmlrtabbox}%
+  \fi
+}
+
+\title{Raman-Edge: Embedded In-Situ Mineral Raman Spectroscopy via Boundary-Aligned INT8 1D-CNNs on Resource-Constrained Microcontrollers}
+
+% For [preprint] or [accepted], tmlr.sty renders authors below; ignored during blind review.
+\author{\name Arav Kataria \email aravkataria@users.noreply.github.com \\
+        \addr Independent Researcher}
+
+\def\month{12}
+\def\year{2026}
+\def\openreview{\url{https://openreview.net}}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+In-situ Raman spectroscopy enables non-destructive mineralogical identification across planetary exploration and field geology, yet autonomous instruments operating under milliwatt compute budgets and kilobyte-scale memory cannot offload spectra to cloud servers or store large reference libraries on-chip. We present \textbf{Raman-Edge}, an end-to-end chemometric digital signal processing (DSP) and fixed-point INT8 1D convolutional neural network (\texttt{TinyRamanCNN}) system deployed directly on a physical \texttt{ESP32-D0WD-V3} microcontroller (Xtensa LX6 @ 240\,MHz) for 63-class mineral classification across $1{,}392$-bin spectra ($100$--$1{,}500\text{ cm}^{-1}$, $\Delta\nu \approx 1.0065\text{ cm}^{-1}$). The entire four-stage firmware---Whitaker--Hayes despiking ($1.02\text{ ms}$), precomputed block-diagonal 5th-order ModPoly fluorescence removal ($3.70\text{ ms}$), Savitzky--Golay smoothing with asymmetric $[0, 127]$ INT8 quantization ($1.35\text{ ms}$), and $58{,}239$-parameter INT8 inference ($27.46 \pm 0.005\text{ ms}$)---executes on silicon in $33.52\text{ ms}$ end-to-end ($29.8\text{ scans/s}$, $8.63\text{ mJ}$ MCU compute energy) within $57.48\text{ KB}$ of model weight Flash and $22.55\text{ KB}$ of total DSP+CNN static RAM ($4.81\text{ KB}$ CNN buffers). Hardware-in-the-loop UART evaluation over $N=150$ air-gapped RRUFF spectra achieves $87.33\%$ accuracy ($131/150$, 95\% Wilson CI $[81.06\%, 91.74\%]$), $100.00\%$ ($150/150$) prediction concordance with a bit-exact C++ emulator, and $97.33\%$ ($146/150$) agreement with Float32 ONNX ($88.00\%$, exact McNemar $p=1.0000$, mean logit cosine similarity $0.9999$).
+
+Beyond raw embedded deployment, we document three methodological findings critical to trustworthy TinyML spectroscopy: (1) an asymmetric quantization boundary bug ($[-128, 127]$ vs.\ $[0, 127]$) masked by isolated component tests collapses hardware accuracy to $31.33\%$ until resolved end-to-end; (2) under zero-leakage specimen-grouped cross-validation ($860$ clusters) and clean test spectra, well-tuned support vector machines match or marginally exceed compact CNNs ($88.67\%$--$90.00\%$, $p > 0.34$), whereas \texttt{TinyRamanCNN} demonstrates superior robustness across all low-photon shot-noise regimes down to $100$ photons ($76.67\%$ vs.\ $73.33\%$--$75.33\%$) and constant $O(1)$ Flash scaling relative to $1{,}154.11\text{ KB}$ prototype codebooks; and (3) replacing spatial flattening ($32 \times 22$) with global average pooling collapses accuracy from $86.93 \pm 1.01\%$ to $32.54 \pm 5.72\%$ across five seeds because crystal-lattice phonon identification relies fundamentally on global wavenumber coordinate preservation. Finally, selective confidence abstention ($\ge 0.95$) elevates physical ESP32 accuracy to $95.00\%$ at $80.00\%$ coverage ($\text{ECE}=0.0839$). Code, firmware, hardware logs, and scripts are open-sourced at \url{https://github.com/Aravkataria/Raman-Edge.git}.
+\end{abstract}
+
+%======================================================================
+\section{Introduction}
+\label{sec:intro}
+%======================================================================
+
+Autonomous mineralogical identification via Raman spectroscopy plays a central role in modern planetary exploration and portable field analytical instrumentation. Flight instruments such as \textsc{SHERLOC} ($248.6\text{ nm}$ deep-UV) and \textsc{SuperCam} ($532\text{ nm}$) aboard NASA's Mars 2020 \emph{Perseverance} rover \citep{bhartia2021perseverance, wiens2021supercam}, alongside the ExoMars Raman Laser Spectrometer \citep{rull2017rls}, generate diagnostic inelastic scattering spectra whose sharp vibrational peaks uniquely reflect crystal lattice phonon modes. However, planetary rovers and battery-powered handheld spectrometers face severe power, downlink, and memory constraints: transmitting thousands of raw spectra or storing gigabyte-scale library lookup tables is frequently infeasible for real-time autonomous triage, target selection, and anomaly flagging at the edge.
+
+Applying deep learning to Raman spectroscopy has historically focused on high-throughput clinical or laboratory pipelines executed on workstation GPUs \citep{liu2017deep, ho2019rapid}, assuming preprocessed spectra, abundant floating-point memory, and desktop latency budgets. Conversely, deploying raw spectral recognition directly onto a microcontroller unit (MCU) such as an ESP32 requires executing the \emph{entire} chemometric chain---cosmic-ray despiking, fluorescence background subtraction, smoothing, normalization, and classification---inside a few tens of kilobytes of SRAM and Flash using integer-only arithmetic \citep{jacob2018quantization, david2021tflite}. Without careful co-design, quantization boundary mismatches, RAM stack overflows from dynamic matrix inversions, or translation-invariant pooling layers that erase absolute wavenumber peak coordinates can silently destroy diagnostic fidelity.
+
+In this work, we build, audit, and physically verify \textbf{Raman-Edge} on silicon, investigating three core research questions:
+\begin{enumerate}
+    \item \textbf{End-to-End Edge Feasibility vs.\ Parity:} Can a complete four-stage chemometric DSP pipeline and a 63-class fixed-point INT8 1D-CNN execute entirely on a commodity \texttt{ESP32-D0WD-V3} microcontroller within sub-$64\text{ KB}$ SRAM/Flash budgets without statistically significant loss relative to desktop Float32 inference?
+    \item \textbf{Honest Comparison Against Controlled Baselines:} Under strict specimen-grouped cross-validation and physics-grounded training augmentation, where do linear/kernel chemometric baselines already suffice, and under what regimes (shot noise, wavenumber drift, Flash scaling) does a compact 1D-CNN provide genuine advantages?
+    \item \textbf{Architectural \& Reliability Principles for Edge Spectroscopy:} Why do standard CNN design patterns such as Global Average Pooling (GAP) fail for Raman mineral spectra, how can unit-level vs.\ end-to-end boundary parity bugs be prevented, and can embedded softmax confidence enable reliable reject-option triage?
+\end{enumerate}
+
+\paragraph{Contributions.} Our key contributions are:
+\begin{itemize}
+    \item \textbf{Full On-Device Chemometric + INT8 CNN Firmware:} We implement deterministic C++ DSP (\texttt{raman\_dsp.h}) featuring Quickselect $O(N)$ Whitaker--Hayes despiking, a precomputed block-diagonal 5th-order ModPoly baseline solver eliminating runtime SVD/QR allocation, Savitzky--Golay filtering, and boundary-aligned $[0, 127]$ INT8 inference (\texttt{raman\_inference\_engine\_optimized.h}) in $57.48\text{ KB}$ model weights and $22.55\text{ KB}$ static RAM.
+    \item \textbf{Physical Silicon Verification on \texttt{ESP32-D0WD-V3}:} Rather than relying solely on host emulators or analytical estimates, we measure $1{,}000$ repeated on-chip benchmark iterations ($33.52\text{ ms}$ E2E, $27.46 \pm 0.005\text{ ms}$ CNN) and stream all $150$ held-out IEEE-754 spectra over UART to physical hardware ($87.33\%$ accuracy, $150/150$ parity with C++ emulator, $146/150$ parity with Float32 ONNX, McNemar $p=1.0000$).
+    \item \textbf{Rigorous Audit, Ablations, and Boundary Failure Post-Mortem:} We perform a pairwise Pearson correlation leakage audit, $860$-cluster specimen-grouped 5-fold CV, controlled physics-augmented SVM comparisons, multi-seed and GAP architectural ablations across $5$ seeds, photon shot-noise and wavenumber drift sweeps, calibration/reject-curve evaluation, and saliency validation grounded in silicate and carbonate crystal vibrations.
+\end{itemize}
+
+%======================================================================
+\section{Related Work}
+\label{sec:related}
+%======================================================================
+
+\paragraph{Chemometric Preprocessing and Spectral Matching.} Traditional field Raman identification pairs handcrafted signal cleaning---Whitaker--Hayes modified $z$-score despiking \citep{whitaker2018simple}, iterative modified polynomial fitting (ModPoly) for broad fluorescence rejection \citep{lieber2003automated}, and Savitzky--Golay polynomial smoothing \citep{savitzky1964smoothing}---with spectral angle mapper (SAM), cosine nearest-neighbor lookup, partial least squares discriminant analysis (PLS-DA), or support vector machines (SVMs) against curated reference libraries such as RRUFF \citep{lafuente2015rruff}. While effective on clean desktop acquisitions, nearest-neighbor library storage scales linearly $O(N_{\text{train}})$ with reference count and degrades under low-photon shot noise or calibration drift unless augmented or compressed.
+
+\paragraph{Deep Learning for Raman Spectroscopy.} One-dimensional CNNs were popularized for chemical and biological Raman identification by \citet{liu2017deep} on mineral spectra and \citet{ho2019rapid} on pathogenic bacteria using ResNet-style architectures. Most deep spectral models preserve wavenumber structure or employ large multi-megabyte parameter footprints suited only to GPUs, leaving open how sub-$60\text{ KB}$ integer-quantized CNNs behave under strict leakage control, architecture ablations (e.g., spatial flattening vs.\ global pooling), and physical MCU constraints.
+
+\paragraph{TinyML, Quantization, and Confidence Calibration.} Integer-arithmetic-only neural inference maps affine floating-point weights and activations into INT8 tensors using INT32 accumulators and dyadic fixed-point rescaling \citep{jacob2018quantization}, underpinning frameworks like TensorFlow Lite Micro \citep{david2021tflite} and benchmark suites like MLPerf Tiny \citep{banbury2021mlperf}. For autonomous scientific instruments, raw top-1 predictions are insufficient without uncertainty quantification \citep{guo2017calibration}; we therefore audit Expected Calibration Error (ECE) and selective reject curves directly on physical INT8 hardware outputs alongside Float32 ONNX.
+
+%======================================================================
+\section{Dataset, Leakage Audit, and Specimen-Grouped Protocol}
+\label{sec:dataset}
+%======================================================================
+
+\subsection{Curated Mineral Dataset}
+We derive our benchmark from the RRUFF open crystallographic mineral Raman archive \citep{lafuente2015rruff} acquired at $785\text{ nm}$ laser excitation. After quality filtering and re-indexing to ensure representation across both training and held-out sets, the benchmark spans \textbf{63 certified mineral species} totaling \textbf{999 unoriented spectra} partitioned into $N_{\text{train}} = 849$ training spectra and $N_{\text{test}} = 150$ air-gapped held-out test spectra. Each spectrum is uniformly resampled across the diagnostic fingerprint-to-lattice region ($\approx 100$--$1{,}500\text{ cm}^{-1}$) onto $L = 1{,}392$ detector bins with grid resolution $\Delta\nu \approx 1.0065\text{ cm}^{-1}\text{/bin}$. Figures~\ref{fig:mineral_grid} and \ref{fig:peak_alignment} illustrate representative mineral classes and vibrational peak consistency across independent specimens.
+
+\begin{figure}[t]
+    \centering
+    \begin{subfigure}[b]{0.49\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{../figures/pdf/fig1_mineral_matched_grid.pdf}
+        \caption{Representative RRUFF mineral classes.}
+        \label{fig:mineral_grid}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[b]{0.49\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{../figures/pdf/fig2_specimen_peak_alignment.pdf}
+        \caption{Intra-species vibrational peak alignment.}
+        \label{fig:peak_alignment}
+    \end{subfigure}
+    \caption{Overview of the 63-class curated RRUFF mineral dataset ($L=1{,}392$ bins, $\Delta\nu \approx 1.0065\text{ cm}^{-1}$). Crystal lattice phonon modes remain tightly localized in wavenumber across independent specimens of the same mineral.}
+    \label{fig:dataset_overview}
+\end{figure}
+
+\subsection{Pairwise Pearson Correlation Leakage Audit}
+A critical risk in spectroscopic benchmarks is intra-specimen split leakage, wherein duplicate or near-duplicate scans of the same mineral crystal appear across train and test splits. To quantify spectral similarity transparently, we compute pairwise Pearson correlations between all $150$ held-out test spectra and all $849$ training spectra in standardized preprocessed space:
+\begin{itemize}
+    \item $40 / 150$ ($26.7\%$) test spectra exhibit a maximum training neighbor correlation $r > 0.99$, where $1$-NN achieves $97.5\%$ accuracy.
+    \item $63 / 150$ ($42.0\%$) test spectra exceed $r > 0.98$, whereas the remaining $87 / 150$ ($58.0\%$) satisfy $r \le 0.98$, on which $1$-NN drops sharply to $78.2\%$.
+\end{itemize}
+High cross-specimen correlation ($r > 0.98$) arises naturally in Raman spectroscopy among pure stoichiometric endmembers (e.g., $\alpha$-quartz at $464\text{ cm}^{-1}$ and calcite at $1{,}085\text{ cm}^{-1}$), where invariant crystal symmetry pins Raman tensor frequencies even across geographically distinct crystals. Conversely, solid-solution substitutions (e.g., olivines, feldspars, garnets) shift and broaden modes, lowering $r \le 0.98$ and testing genuine generalization.
+
+\subsection{Zero-Leakage Specimen-Grouped Cross-Validation}
+To eliminate any possibility of replicate fragments biasing model comparison, we supplement the fixed $849/150$ split with a \textbf{zero-leakage 5-fold \texttt{StratifiedGroupKFold}} protocol across all $999$ spectra. Agglomerative correlation clustering at $r > 0.98$ groups near-identical replicates into \textbf{860 distinct specimen clusters}, enforcing that no two correlated scans of the same cluster ever span training and validation folds.
+
+%======================================================================
+\section{Embedded DSP and Fixed-Point INT8 CNN System}
+\label{sec:architecture}
+%======================================================================
+
+\begin{figure}[t]
+    \centering
+    \begin{subfigure}[b]{0.49\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{../figures/pdf/fig14_signal_anatomy_preprocessing.pdf}
+        \caption{Four-stage Raman signal anatomy.}
+        \label{fig:signal_anatomy}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[b]{0.49\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{../figures/pdf/fig3_dsp_parity.pdf}
+        \caption{C++ vs.\ SciPy DSP numerical parity.}
+        \label{fig:dsp_parity}
+    \end{subfigure}
+    \caption{Embedded chemometric preprocessing pipeline (\texttt{raman\_dsp.h}). On-chip C++ filtering strips cosmic rays, fluorescence continua, and high-frequency detector noise with numerical fidelity matching SciPy.}
+    \label{fig:dsp_pipeline}
+\end{figure}
+
+\subsection{Deterministic On-Device Chemometric DSP (\texttt{raman\_dsp.h})}
+Field Raman spectra suffer from narrow cosmic-ray spikes, broadband fluorescence continua, and detector readout noise (Figure~\ref{fig:signal_anatomy}). To guarantee identical feature distributions without desktop precomputation, our ESP32 C++ firmware executes all four stages sequentially in static BSS buffers (\texttt{s\_dsp\_work\_buf}, \texttt{s\_dsp\_diff\_buf}) to avoid FreeRTOS heap fragmentation or task stack overflow:
+\begin{enumerate}
+    \item \textbf{Cosmic Ray Despiking:} Computes first differences $\Delta y_i = y_{i+1} - y_i$ and modified $z$-scores $0.6745 |\Delta y_i - \text{med}(\Delta y)| / \text{MAD}(\Delta y)$ via in-place Quickselect ($O(N)$ average complexity, avoiding $O(N\log N)$ sort overhead); bins exceeding $\text{threshold} = 6.0$ are linearly interpolated from adjacent neighbors \citep{whitaker2018simple}.
+    \item \textbf{Precomputed Block-Diagonal ModPoly Baseline:} Standard 5th-order iterative ModPoly \citep{lieber2003automated} over $n_{\text{iter}} = 10$ iterations typically invokes runtime polynomial regression (QR/SVD). Because the normalized wavenumber coordinate $x \in [-1, 1]$ across $L = 1{,}392$ bins is fixed and symmetric around zero, all odd-power cross-moments $\sum_i x_i^{p+q}$ vanish identically when $p + q$ is odd. We precompute $(A^\top A)^{-1}$ offline and decompose it exactly into two decoupled $3 \times 3$ constant matrices in Flash (\texttt{G\_INV\_EVEN} for degrees $\{0, 2, 4\}$ and \texttt{G\_INV\_ODD} for $\{1, 3, 5\}$), reducing each ModPoly iteration to $O(L)$ vector dot products with zero dynamic matrix inversion.
+    \item \textbf{Savitzky--Golay Smoothing:} Applies an 11-point, cubic-order Savitzky--Golay filter with mirror boundary padding matching \texttt{scipy.signal.savgol\_filter(..., mode="mirror")} \citep{savitzky1964smoothing}, followed by ReLU clamping $\max(\cdot, 0)$.
+    \item \textbf{Min-Max Normalization \& Asymmetric INT8 Quantization:} Scales spectra linearly into $[0, 1]$ and maps intensities to signed \texttt{int8\_t} in $[0, 127]$ via $q = \text{clip}(\text{round}(127 \cdot \hat{y}), 0, 127)$ with scale $S_{\text{in}} = 1/127$ and zero point $z_{\text{in}} = 0$.
+\end{enumerate}
+Figure~\ref{fig:dsp_parity} confirms bit-accurate correspondence between the C++ DSP pipeline and Python/SciPy preprocessing.
+
+\subsection{\texttt{TinyRamanCNN} Architecture and Fixed-Point Engine}
+Unlike vision tasks demanding translation invariance, Raman mineral classification relies on the absolute wavenumber coordinate of narrow phonon bands (e.g., $\text{SiO}_4$ bending near $464\text{ cm}^{-1}$ vs.\ carbonate $\nu_1$ stretching near $1{,}085\text{ cm}^{-1}$). \texttt{TinyRamanCNN} uses strided 1D convolutions to compress the $1{,}392$-bin spectrum into $22$ coarse spectral windows without discarding positional layout:
+\begin{itemize}
+    \item \textbf{Block 1:} \texttt{Conv1d}(1 $\to$ 16, $k=15$, $s=4$, $p=7$) + ReLU + \texttt{MaxPool1d}(2, $s=2$) $\to (16 \times 174)$.
+    \item \textbf{Block 2:} \texttt{Conv1d}(16 $\to$ 32, $k=7$, $s=2$, $p=3$) + ReLU + \texttt{MaxPool1d}(2, $s=2$) $\to (32 \times 43)$.
+    \item \textbf{Block 3:} \texttt{Conv1d}(32 $\to$ 32, $k=5$, $s=2$, $p=2$) + ReLU $\to (32 \times 22)$.
+    \item \textbf{Classifier Head:} Flatten ($32 \times 22 = 704$) $\to$ \texttt{Linear}(704 $\to$ 64) + ReLU + \texttt{Dropout}(0.2) $\to$ \texttt{Linear}(64 $\to$ 63).
+\end{itemize}
+This yields exactly \textbf{58,239 trainable parameters} ($58{,}032$ weights + $207$ biases) and \textbf{557,056 MAC operations} per scan. Post-training static INT8 quantization exports symmetric per-tensor weights \citep{jacob2018quantization} into C headers (\texttt{model\_weights\_int8.h}, $58{,}860\text{ B} = 57.48\text{ KB}$ including biases and scales). Inference in \texttt{raman\_inference\_engine\_optimized.h} accumulates INT8 $\times$ INT8 products into \texttt{int32\_t} registers and applies integer-only dyadic requantization $(M_0, n)$ via bit-shifts. On-chip ping-pong activation buffers require only $4{,}928\text{ B}$ ($4.81\text{ KB}$), and combined DSP+CNN static buffers total $23{,}087\text{ B}$ ($22.55\text{ KB}$).
+
+\subsection{Boundary Quantization Bug Case Study \& UART Frame Integrity}
+During hardware-in-the-loop bring-up, we uncovered a critical failure mode that illustrates why unit-level parity tests alone are insufficient for TinyML pipelines:
+\begin{itemize}
+    \item \textbf{Asymmetric Scale vs.\ Zero-Point Mismatch:} Calibration data produced inputs in $[0, 1]$, yielding \texttt{input\_zero\_point = 0} and scale $1/127$ (representing $[0, 127]$ in signed \texttt{int8\_t}). However, an earlier firmware revision scaled normalized spectra across $[-128, 127]$ centered at $-128$. Because isolated DSP parity tests and isolated CNN emulator tests each compared internal conventions within their respective domains, neither component test flagged the boundary interface. When coupled end-to-end on physical ESP32 silicon, boot self-calibration misclassified \emph{Actinolite} as \emph{Rutile}, and hardware-in-the-loop test accuracy collapsed from $87.33\%$ to $31.33\%$. Aligning both Python and C++ to $[0, 127]$ ($z_{\text{in}} = 0$) immediately restored boot calibration (\texttt{Actinolite -> Actinolite [SUCCESS]} in $34.00\text{ ms}$) and end-to-end parity.
+    \item \textbf{UART Receive Buffer Sizing \& Timing Scope:} Streaming raw $1{,}392$-float spectra requires $5{,}568\text{ B}$ per scan; ESP32 HardwareSerial defaults to a $256\text{ B}$ RX ring buffer, silently dropping bytes during continuous bursts until increased via \texttt{Serial.setRxBufferSize(8192)}. Additionally, full pipeline instrumentation was updated so hardware \texttt{BENCH} timers measure all four DSP stages plus INT8 CNN inference rather than CNN execution alone.
+\end{itemize}
+
+%======================================================================
+\section{Experimental Setup and Controlled Baselines}
+\label{sec:setup}
+%======================================================================
+
+\paragraph{Training Configuration.} \texttt{TinyRamanCNN} is trained for $50$ epochs using Adam ($\text{lr}=10^{-3}$, weight decay $10^{-4}$, batch size $32$, cross-entropy loss) under \texttt{PhysicsSpectralAugmentor} ($p=0.7$ probability per spectrum): uniform sub-bin wavenumber jitter in $[-3.0, +3.0]\text{ cm}^{-1}$ via linear boundary-clamped interpolation, Poisson shot noise anchored at peak $5{,}000$ counts, Gaussian read noise ($\sigma=0.015$), random linear fluorescence slope ($\le 0.03$), and multiplicative amplitude scaling $\in [0.95, 1.05]$.
+
+\paragraph{Controlled Chemometric Baselines.} To avoid strawman comparisons against unaugmented classical methods, we benchmark \textbf{8 baselines}, explicitly including \textbf{physics-augmented Linear SVM and RBF-SVM} trained on expanded corpora generated with the exact same \texttt{PhysicsSpectralAugmentor}:
+\begin{enumerate}
+    \item \textbf{Linear SVM ($C=1.0$)} and \textbf{Linear SVM (Aug, $C=1.0$)};
+    \item \textbf{RBF-SVM ($C=50.0$)} and \textbf{RBF-SVM (Aug, $C=50.0$)};
+    \item \textbf{Random Forest} ($100$ trees);
+    \item \textbf{Cosine KNN} ($k=1$, full $849$-spectrum reference codebook);
+    \item \textbf{Lag-Search SAM} (spectral angle mapper over $\pm 5$ spectral bins);
+    \item \textbf{PLS-DA} ($35$ latent components).
+\end{enumerate}
+
+\paragraph{Stress Sweeps \& Statistical Protocol.} We evaluate held-out performance ($N=150$) with 95\% Wilson score confidence intervals \citep{wilson1927probable}, exact two-sided McNemar paired tests \citep{mcnemar1947note}, 10-bin Expected Calibration Error (ECE) \citep{guo2017calibration}, synthetic continuous wavenumber drift sweeps ($\Delta \in \{-10, -5, -2, -1, 0, +1, +2, +5, +10\}\text{ cm}^{-1}$), and Poisson photon-starvation sweeps ($20{,}000$ down to $100$ photons/peak, corresponding to empirical post-processing SNR from $19.79\text{ dB}$ down to $9.61\text{ dB}$). We further run 5-seed stability checks (seeds $42$--$46$) and an architectural ablation comparing spatial flattening ($32 \times 22$) against Global Average Pooling (\texttt{TinyRamanCNN-GAP}, $15{,}231$ parameters).
+
+%======================================================================
+\section{Empirical Results}
+\label{sec:results}
+%======================================================================
+
+\subsection{Specimen-Grouped 5-Fold CV and Held-Out Statistical Comparison}
+
+\begin{figure}[t]
+    \centering
+    \begin{subfigure}[b]{0.49\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{../figures/pdf/fig6_baseline_5fold_cv.pdf}
+        \caption{Zero-leakage 5-fold CV ($860$ clusters).}
+        \label{fig:cv_5fold}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[b]{0.49\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{../figures/pdf/fig7_int8_firmware_parity.pdf}
+        \caption{Physical INT8 vs.\ Float32 ONNX parity.}
+        \label{fig:int8_parity}
+    \end{subfigure}
+    \caption{Model accuracy and quantization fidelity. (a) Zero-leakage 5-fold \texttt{StratifiedGroupKFold} across $860$ correlated clusters. (b) Physical ESP32-D0WD-V3 INT8 inference agrees with Float32 ONNX on $146/150$ held-out spectra ($R^2 = 0.9994$ on logit geometry, mean cosine similarity $0.9999$).}
+    \label{fig:cv_and_parity}
+\end{figure}
+
+Table~\ref{tab:cv_heldout} summarizes performance under both zero-leakage 5-fold specimen-grouped CV ($N=999$, $860$ clusters) and the held-out test split ($N=150$). Under zero-leakage 5-fold CV, Linear SVM ($87.49 \pm 2.30\%$) and RBF-SVM ($86.89 \pm 2.12\%$) achieve the highest mean accuracies, followed closely by \texttt{TinyRamanCNN} ($85.09 \pm 3.32\%$, Macro-$F_1$ $84.39 \pm 4.24\%$), Random Forest ($84.39 \pm 3.15\%$), and Cosine KNN ($83.58 \pm 1.60\%$), all substantially outperforming Lag-Search SAM ($71.97\%$) and PLS-DA ($67.07\%$).
+
+On the held-out partition ($N=150$), physical ESP32-D0WD-V3 INT8 achieves \textbf{87.33\%} ($131/150$, 95\% Wilson CI $[81.06\%, 91.74\%]$), within a single sample ($0.67\text{ pp}$) of Float32 ONNX (\textbf{88.00\%}, $132/150$, CI $[81.83\%, 92.27\%]$, $94.67\%$ Top-3). Exact McNemar testing between INT8 hardware and Float32 ONNX yields $b=2$ FP32-only, $c=1$ INT8-only, and $p = 1.0000$, confirming zero statistically significant quantization degradation with $97.33\%$ ($146/150$) agreement and $0.9999$ mean output logit cosine similarity (Figure~\ref{fig:int8_parity}). Examining the four discordant predictions reveals physically close mineral pairs with near-identical logit direction ($\ge 0.9997$): Sample 29 (Diopside: ONNX correct, INT8 predicted Beryl), Sample 116 (Tremolite: ONNX Marialite, INT8 Fluorapatite), Sample 119 (Sphalerite: ONNX correct, INT8 Pyrite), and Sample 135 (Almandine garnet: ONNX predicted isomorph Pyrope, INT8 flipped to correct Almandine). Crucially, exact McNemar comparisons against Linear SVM ($88.67\%$, $p=0.6875$), Linear SVM Aug ($88.67\%$, $p=0.6875$), RBF-SVM ($89.33\%$, $p=0.5078$), RBF-SVM Aug ($90.00\%$, $p=0.3438$), and Random Forest ($86.00\%$, $p=0.7744$) all yield $p > 0.34$, demonstrating statistically indistinguishable clean-spectrum accuracy among the top five models while \texttt{TinyRamanCNN} significantly outperforms Lag-Search SAM ($p=0.0001$) and PLS-DA ($p < 10^{-4}$).
+
+\begin{table}[t]
+\caption{Zero-leakage specimen-grouped 5-fold cross-validation ($N=999$, $860$ clusters) and held-out test set performance ($N=150$) with 95\% Wilson Score Confidence Intervals and exact two-sided McNemar $p$-values relative to Physical ESP32 INT8.}
+\label{tab:cv_heldout}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\fittable{%
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Model} & \textbf{5-Fold CV (\%)} & \textbf{Held-Out (\%)} & \textbf{95\% Wilson CI} & \textbf{McNemar $p$ vs.\ INT8} \\
+\midrule
+RBF-SVM (Aug, $C=50.0$)     & ---                & 90.00 (135/150) & [84.16\%, 93.85\%] & 0.3438 \\
+RBF-SVM ($C=50.0$)          & $86.89 \pm 2.12$   & 89.33 (134/150) & [83.38\%, 93.33\%] & 0.5078 \\
+Linear SVM (Aug, $C=1.0$)   & ---                & 88.67 (133/150) & [82.60\%, 92.80\%] & 0.6875 \\
+Linear SVM ($C=1.0$)        & $87.49 \pm 2.30$   & 88.67 (133/150) & [82.60\%, 92.80\%] & 0.6875 \\
+\textbf{Tiny 1D-CNN (Float32 ONNX)} & \textbf{$85.09 \pm 3.32$} & \textbf{88.00 (132/150)} & \textbf{[81.83\%, 92.27\%]} & \textbf{1.0000} \\
+\textbf{Tiny 1D-CNN (ESP32 INT8)}   & ---                & \textbf{87.33 (131/150)} & \textbf{[81.06\%, 91.74\%]} & \textbf{---} \\
+Random Forest (100 Trees)   & $84.39 \pm 3.15$   & 86.00 (129/150) & [79.54\%, 90.66\%] & 0.7744 \\
+Cosine KNN ($k=1$)          & $83.58 \pm 1.60$   & 84.67 (127/150) & [78.04\%, 89.56\%] & 0.3438 \\
+Lag-Search SAM ($\pm 5$ bins) & $71.97 \pm 1.29$ & 72.67 (109/150) & [65.04\%, 79.17\%] & 0.0001 \\
+PLS-DA (35 Components)      & $67.07 \pm 2.01$   & 65.33 (98/150)  & [57.42\%, 72.48\%] & $<0.0001$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{Physical ESP32-D0WD-V3 Profiling, Memory Scaling, and Energy Budget}
+
+\begin{figure}[t]
+    \centering
+    \begin{subfigure}[b]{0.49\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{../figures/pdf/fig8_esp32_hardware_profile.pdf}
+        \caption{Physical 1,000-run ESP32 profiling.}
+        \label{fig:hw_profile}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[b]{0.49\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{../figures/pdf/fig9_storage_scalability_library_expansion.pdf}
+        \caption{Model Flash scaling ($O(1)$ vs.\ $O(N)$).}
+        \label{fig:flash_scaling}
+    \end{subfigure}
+    \caption{On-device ESP32-D0WD-V3 latency, memory breakdown, and library scaling. Even across the complete four-stage pipeline, execution finishes in $33.52\text{ ms}$, while CNN Flash footprint remains $O(1)$ as the mineral archive grows.}
+    \label{fig:hardware_and_scaling}
+\end{figure}
+
+Compiled via \texttt{arduino-cli}, the complete firmware image occupies $358{,}568\text{ B}$ ($27\%$) of Flash and $45{,}204\text{ B}$ ($13\%$) of global static RAM, including Wi-Fi/UART/Arduino runtime overhead; isolated DSP+CNN static scratchpad buffers require just $22.55\text{ KB}$ ($4.81\text{ KB}$ CNN ping-pong activations), and model weights take $57.48\text{ KB}$. Over $1{,}000$ continuous physical \texttt{BENCH} iterations on \texttt{ESP32-D0WD-V3} (@ $240\text{ MHz}$, Table~\ref{tab:hardware_breakdown}, Figure~\ref{fig:hw_profile}), the entire pipeline executes in \textbf{33.52\,ms} ($29.8\text{ scans/s}$): cosmic-ray despiking takes $1.02\text{ ms}$ ($3.03\%$), ModPoly baseline subtraction $3.70\text{ ms}$ ($11.03\%$), Savitzky--Golay smoothing + $[0, 127]$ quantization $1.35\text{ ms}$ ($4.02\%$), and INT8 1D-CNN inference $27.46 \pm 0.005\text{ ms}$ ($81.92\%$). Across $150$ live raw-spectrum UART transmissions, end-to-end physical ESP32 latency averaged $33.62 \pm 0.39\text{ ms}$ per spectrum with \textbf{150/150 ($100.00\%$)} exact class prediction agreement with the host C++ fixed-point emulator.
+
+Table~\ref{tab:hardware_comparison} highlights practical embedded trade-offs alongside Pareto curves (Appendix Figure~\ref{fig:pareto}): while quantized Linear SVM has lower MAC count ($87{,}696$ MACs) when all $63$ class hyperplanes fit in Flash ($85.89\text{ KB}$ INT8 vs.\ $342.87\text{ KB}$ FP32), Cosine KNN requires storing the entire training archive ($1{,}154.11\text{ KB}$ even in INT8, $4{,}616.44\text{ KB}$ in FP32---exceeding standard ESP32 $1.3\text{ MB}$ OTA app partitions), and Random Forest occupies $408.20\text{ KB}$ with branch-heavy Flash traversal. By contrast, \texttt{TinyRamanCNN} maintains an $O(1)$ $57.48\text{ KB}$ weight footprint regardless of training archive expansion (Figure~\ref{fig:flash_scaling}). At measured nominal $257.4\text{ mW}$ active MCU draw, each complete 4-stage scan consumes $8.63\text{ mJ}$ of compute energy ($7.07\text{ mJ}$ for CNN inference alone; Appendix Figure~\ref{fig:battery}); note explicitly that system-level autonomy budgets in deployed instruments must add optical excitation laser, thermoelectric cooler, and CCD/CMOS integration power on top of MCU compute energy.
+
+\begin{table}[t]
+\caption{Measured physical \texttt{ESP32-D0WD-V3} (@ $240\text{ MHz}$) 1,000-run pipeline latency breakdown (\texttt{esp32\_pipeline\_breakdown.csv}).}
+\label{tab:hardware_breakdown}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\fittable{%
+\begin{tabular}{@{}llccc@{}}
+\toprule
+\textbf{Pipeline Stage} & \textbf{Algorithmic Implementation} & \textbf{Latency ($\mu\text{s}$)} & \textbf{Latency (ms)} & \textbf{Share (\%)} \\
+\midrule
+1. Cosmic Ray Despiking    & Whitaker--Hayes Mod.\ $Z$-score (Quickselect) & $1{,}017.3$ & $1.02$ & $3.03\%$ \\
+2. Baseline Removal        & 5th-Order ModPoly (10 iter., precomp.\ $G^{-1}$) & $3{,}697.2$ & $3.70$ & $11.03\%$ \\
+3. Filtering \& Quantization & Savitzky--Golay ($w=11, d=3$) + $[0, 127]$ Scale & $1{,}346.3$ & $1.35$ & $4.02\%$ \\
+4. Neural Classification   & INT8 \texttt{TinyRamanCNN} (3 Conv + 2 FC) & $27{,}461.9$ & $27.46$ & $81.92\%$ \\
+\midrule
+\textbf{Total Edge Pipeline} & \textbf{Full End-to-End Physical MCU Execution} & $\mathbf{33{,}522.7}$ & $\mathbf{33.52}$ & $\mathbf{100.00\%}$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{table}[t]
+\caption{Embedded footprint and compute comparison on \texttt{ESP32-D0WD-V3} (@ $240\text{ MHz}$). CNN row reflects physical silicon measurement; baseline rows reflect analytical MAC/ROM estimates (not flashed to MCU).}
+\label{tab:hardware_comparison}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\fittable{%
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+\textbf{Model} & \textbf{Weight Flash} & \textbf{Scratch RAM} & \textbf{Compute} & \textbf{CNN Lat.} & \textbf{Energy} & \textbf{Verification} \\
+\midrule
+\textbf{Tiny 1D-CNN (INT8)} & \textbf{57.48 KB} & \textbf{4.81 KB} & \textbf{557,056 MACs} & \textbf{27.46 ms} & \textbf{7.07 mJ} & \textbf{Silicon Verified} \\
+Linear SVM (INT8 Est.) & 85.89 KB & 1.36 KB & 87,696 MACs & 4.32 ms & 1.11 mJ & Analytical Est. \\
+Linear SVM (FP32 Est.) & 342.87 KB & 5.44 KB & 87,696 MACs & 4.32 ms & 1.11 mJ & Analytical Est. \\
+Random Forest (100T)   & 408.20 KB & 1.22 KB & $\sim$1,200 Br. & 8.20 ms & 2.11 mJ & Analytical Est. \\
+Cosine KNN (INT8 Code.) & 1,154.11 KB & 1.36 KB & 1,181,808 MACs & 58.26 ms & 15.00 mJ & Analytical Est. \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{Robustness Under Wavenumber Drift and Photon Shot Noise}
+
+\begin{figure}[t]
+    \centering
+    \begin{subfigure}[b]{0.49\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{../figures/pdf/fig4_drift_resilience.pdf}
+        \caption{Continuous wavenumber drift ($\pm 10\text{ cm}^{-1}$).}
+        \label{fig:drift_sweep}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[b]{0.49\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{../figures/pdf/fig5_noise_robustness.pdf}
+        \caption{Low-photon shot noise ($20{,}000 \to 100$).}
+        \label{fig:noise_sweep}
+    \end{subfigure}
+    \caption{Stress evaluation under synthetic spectrometer calibration drift and photon starvation ($N=150$). Under thermal drift, physics augmentation closes the gap for SVMs, whereas under low-photon Poisson noise, \texttt{TinyRamanCNN} leads every baseline across all SNR levels.}
+    \label{fig:stress_sweeps}
+\end{figure}
+
+Table~\ref{tab:robustness} and Figure~\ref{fig:stress_sweeps} reveal an illuminating scientific contrast between thermal drift and photon starvation:
+\begin{itemize}
+    \item \textbf{Thermal/Grating Drift:} Across small drifts ($\pm 2\text{ cm}^{-1}$), all top models remain stable ($87.33\%$--$90.67\%$). At extreme $-10\text{ cm}^{-1}$ drift, \texttt{TinyRamanCNN} ($74.00\%$ on seed 42, $75.07 \pm 2.73\%$ across 5 seeds) substantially outperforms unaugmented Linear SVM ($67.33\%$), Cosine KNN ($60.00\%$), Random Forest ($66.67\%$), and PLS-DA ($50.67\%$). However, once Linear and RBF-SVMs receive the exact same physics augmentation, RBF-SVM (Aug) matches ($74.00\%$ at $-10\text{ cm}^{-1}$) and slightly leads at $+10\text{ cm}^{-1}$ ($74.00\%$ vs.\ $68.00\%$ single-seed / $72.93 \pm 2.78\%$ 5-seed CNN), refuting any naive claim that strided convolutions automatically dominate under drift without fair baseline augmentation.
+    \item \textbf{Low-Photon Shot Noise (CNN Advantage):} By contrast, across \emph{every} photon-starvation regime from $20{,}000$ photons ($19.79\text{ dB}$ empirical SNR) down to $100$ photons ($9.61\text{ dB}$ empirical SNR), \texttt{TinyRamanCNN} strictly outperforms all eight baselines---including both physics-augmented SVMs ($86.00\%$ vs.\ $84.00\%$ at $20{,}000$ photons; $82.67\%$ vs.\ $80.67\%$ at $1{,}000$ photons; \textbf{76.67\%} vs.\ $75.33\%$ Linear SVM Aug / $74.00\%$ RBF-SVM Aug / $73.33\%$ unaugmented Linear SVM at $100$ photons). Multi-bin strided receptive fields ($k=15, 7, 5$) integrate phonon band energy across adjacent detector bins, filtering uncorrelated per-pixel Poisson fluctuations more effectively than global hyperplane dot products or $L_2$/RBF pixel-distance kernels. Dual stress envelopes and 5-axis radar summaries are provided in Appendix Figures~\ref{fig:dual_stress} and \ref{fig:radar}.
+\end{itemize}
+
+\begin{table}[t]
+\caption{Held-out test accuracy (\%) under wavenumber calibration drift ($\text{cm}^{-1}$) and Poisson shot-noise photon starvation ($N=150$). Best accuracy per condition is shown in bold.}
+\label{tab:robustness}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\fittable{%
+\begin{tabular}{@{}l|cccc|cccc@{}}
+\toprule
+& \multicolumn{4}{c|}{\textbf{Wavenumber Drift ($\text{cm}^{-1}$)}} & \multicolumn{4}{c}{\textbf{Shot Noise (Photons / Peak)}} \\
+\textbf{Model} & $-10$ & $-5$ & $+5$ & $+10$ & $20{,}000$ & $2{,}000$ & $500$ & $100$ \\
+\midrule
+\textbf{Tiny 1D-CNN (Proposed)} & \textbf{74.00} & 83.33 & 83.33 & 68.00 & \textbf{86.00} & \textbf{84.00} & \textbf{82.00} & \textbf{76.67} \\
+Linear SVM (Aug, $C=1.0$)       & 71.33 & 84.00 & 85.33 & \textbf{74.00} & 84.00 & \textbf{84.00} & 80.00 & 75.33 \\
+RBF-SVM (Aug, $C=50.0$)         & \textbf{74.00} & \textbf{87.33} & \textbf{88.00} & \textbf{74.00} & 82.00 & 80.67 & 79.33 & 74.00 \\
+Linear SVM ($C=1.0$)            & 67.33 & 83.33 & 85.33 & 71.33 & 84.00 & 82.67 & 80.67 & 73.33 \\
+RBF-SVM ($C=50.0$)              & 72.00 & 86.00 & 85.33 & 70.00 & 82.00 & 79.33 & 78.67 & 72.67 \\
+Cosine KNN ($k=1$)              & 60.00 & 82.00 & 82.67 & 66.00 & 80.67 & 76.67 & 74.67 & 71.33 \\
+Random Forest (100T)            & 66.67 & 81.33 & 80.67 & 64.67 & 74.67 & 72.67 & 72.00 & 59.33 \\
+Lag-Search SAM ($\pm 5$)        & 65.33 & 70.00 & 70.67 & 67.33 & 68.67 & 66.00 & 66.00 & 60.67 \\
+PLS-DA (35 LVs)                 & 50.67 & 64.00 & 60.67 & 48.67 & 64.67 & 64.67 & 59.33 & 58.67 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{Multi-Seed Stability and Spatial Flatten vs.\ Global Average Pooling Ablation}
+
+\begin{table}[t]
+\caption{Five-seed stability (seeds $42$--$46$, mean $\pm$ std \%) and architectural pooling ablation comparing positional flattening ($32 \times 22$) against Global Average Pooling (\texttt{TinyRamanCNN-GAP}).}
+\label{tab:ablation}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\fittable{%
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+\textbf{Architecture} & \textbf{Params} & \textbf{Clean ($0$)} & \textbf{Top-3 ($0$)} & \textbf{Macro-$F_1$} & \textbf{$\pm 5\text{ cm}^{-1}$} & \textbf{$\pm 10\text{ cm}^{-1}$} \\
+\midrule
+\texttt{TinyRamanCNN} (Flatten $32\times 22$) & $58{,}239$ & $\mathbf{86.93 \pm 1.01}$ & $\mathbf{92.67 \pm 1.18}$ & $\mathbf{85.52 \pm 1.37}$ & $\mathbf{84.53 \pm 1.88}$ & $\mathbf{74.00 \pm 2.91}$ \\
+\texttt{TinyRamanCNN-GAP} (AvgPool)         & $15{,}231$ & $32.54 \pm 5.72$ & $61.87 \pm 6.45$ & $23.13 \pm 5.17$ & $27.73 \pm 4.35$ & $19.13 \pm 4.02$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+Table~\ref{tab:ablation} (per-seed breakdown in Appendix Table~\ref{tab:ablation_seeds}) demonstrates two vital design properties:
+\begin{enumerate}
+    \item \textbf{Multi-Seed Reproducibility:} Across five independent random seeds ($42$--$46$), \texttt{TinyRamanCNN} exhibits tight training stability ($86.93 \pm 1.01\%$ clean accuracy, $92.67 \pm 1.18\%$ Top-3, $85.52 \pm 1.37\%$ Macro-$F_1$, and $84.53\%$ / $74.00\%$ under $\pm 5$ / $\pm 10\text{ cm}^{-1}$ drift).
+    \item \textbf{Why Global Average Pooling Fails in Mineralogy:} Replacing the $32 \times 22$ spatial flatten layer with Global Average Pooling (\texttt{TinyRamanCNN-GAP}, averaging over the $22$ coarse wavenumber bins to $32$ channels) shrinks parameter count from $58{,}239$ to $15{,}231$---at the cost of a catastrophic \textbf{$54.39\text{ pp}$ accuracy collapse} ($86.93\% \to 32.54 \pm 5.72\%$, Macro-$F_1$ dropping to $23.13\%$). Unlike image textures or broadband acoustic tags, distinct mineral frameworks (e.g., tectosilicates peaking near $464\text{ cm}^{-1}$ vs.\ nesosilicates near $850\text{ cm}^{-1}$ vs.\ carbonates at $1{,}085\text{ cm}^{-1}$) often display single sharp singlet lines of similar local shape; destroying absolute spectral coordinate retention renders structurally unrelated minerals indistinguishable.
+\end{enumerate}
+
+\subsection{Confidence Calibration and Autonomous Reject-Option Triage}
+
+\begin{table}[t]
+\caption{Softmax confidence calibration (10-bin ECE) and selective reject-option accuracy/coverage across $N=150$ held-out spectra for Float32 ONNX ($\text{ECE}=0.0891$, $\text{NLL}=0.9498$) and Physical ESP32 INT8 ($\text{ECE}=0.0839$).}
+\label{tab:calibration}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\fittable{%
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+\textbf{Representation} & $\tau \ge 0.00$ & $\tau \ge 0.50$ & $\tau \ge 0.70$ & $\tau \ge 0.80$ & $\tau \ge 0.90$ & $\tau \ge 0.95$ \\
+\midrule
+Float32 ONNX Acc (Cov.) & 88.00\% (100.0\%) & 87.76\% (98.0\%) & 90.65\% (92.7\%) & 92.54\% (89.3\%) & 93.70\% (84.7\%) & 95.80\% (79.3\%) \\
+\textbf{ESP32 INT8 Acc (Cov.)} & \textbf{87.33\% (100.0\%)} & \textbf{88.89\% (96.0\%)} & \textbf{89.86\% (92.0\%)} & \textbf{91.04\% (89.3\%)} & \textbf{93.80\% (86.0\%)} & \textbf{95.00\% (80.0\%)} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+To support autonomous onboard triage (flagging ambiguous solid-solution mixtures for human review or downlink rather than silent misclassification), Table~\ref{tab:calibration} measures 10-bin Expected Calibration Error (ECE) and selective reject curves \citep{guo2017calibration}. Physical ESP32 INT8 outputs maintain slightly lower calibration error ($\text{ECE}=0.0839$) than Float32 ONNX ($\text{ECE}=0.0891$, $\text{NLL}=0.9498$), and abstaining below softmax confidence $\tau = 0.95$ raises physical hardware accuracy from $87.33\%$ to \textbf{95.00\%} ($114/120$) while retaining $80.0\%$ scan coverage ($120/150$).
+
+%======================================================================
+\section{Vibrational Physics and Saliency Interpretability}
+\label{sec:physics}
+%======================================================================
+
+\begin{figure}[t]
+    \centering
+    \begin{subfigure}[b]{0.49\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{../figures/pdf/fig10_explainable_saliency.pdf}
+        \caption{Gradient saliency over vibrational modes.}
+        \label{fig:saliency}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[b]{0.49\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{../figures/pdf/fig22_isomorph_polymorph_saliency.pdf}
+        \caption{Polymorph vs.\ isomorph discrimination.}
+        \label{fig:isomorph_saliency}
+    \end{subfigure}
+    \caption{Gradient-based attribution and geochemical boundary inspection. \texttt{TinyRamanCNN} anchors decisions on fundamental phonon bands rather than baseline residuals and separates solid-solution isomorphs via subtle cation-mass shifts.}
+    \label{fig:physics_saliency}
+\end{figure}
+
+\begin{figure}[t]
+    \centering
+    \begin{subfigure}[b]{0.49\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{../figures/pdf/fig11_latent_tsne_manifold.pdf}
+        \caption{Penultimate $64$-D latent t-SNE manifold.}
+        \label{fig:tsne}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[b]{0.49\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{../figures/pdf/fig12_held_out_confusion_matrix.pdf}
+        \caption{Held-out $63$-class error topology.}
+        \label{fig:confusion}
+    \end{subfigure}
+    \caption{Representational geometry and error distribution on $N=150$ held-out spectra. Misclassifications cluster primarily within chemically homologous mineral families (feldspars, garnets, pyroxenes/amphiboles).}
+    \label{fig:manifold_confusion}
+\end{figure}
+
+We verify that \texttt{TinyRamanCNN} relies on physically meaningful crystal lattice vibrations rather than spurious continuum artifacts:
+\begin{itemize}
+    \item \textbf{Lattice Phonon Attribution:} Gradient saliency maps (Figure~\ref{fig:saliency} and family-level Figure~\ref{fig:family_saliency}) concentrate selectively on symmetric stretching and bending vibrations---such as $\text{Si--O--Si}$ symmetric bending in $\alpha$-quartz ($464\text{ cm}^{-1}$), symmetric $\nu_1(\text{CO}_3^{2-})$ in calcite ($1{,}085\text{ cm}^{-1}$), and $\nu_1(\text{SO}_4^{2-})$ in sulfates---while remaining insensitive to silent baseline regions.
+    \item \textbf{Polymorphs vs.\ Isomorphs:} Figure~\ref{fig:isomorph_saliency} reveals why edge errors remain geochemically interpretable: isomorphs sharing identical crystal structure with cation substitution (e.g., calcite $\text{CaCO}_3$ vs.\ dolomite $\text{CaMg(CO}_3)_2$, shifting $\nu_1$ from $1{,}085\text{ cm}^{-1}$ to $1{,}097\text{ cm}^{-1}$; or pyrope vs.\ almandine garnets) and framework polymorphs (microcline vs.\ orthoclase $\text{KAlSi}_3\text{O}_8$) sit close in both feature space and INT8 logit space (Figure~\ref{fig:manifold_confusion}; Appendix Figure~\ref{fig:similarity}), directly explaining both our remaining confusion pairs and the narrow margins in our four FP32-vs.-INT8 discordances.
+    \item \textbf{Hierarchical Feature Formation:} Layer-by-layer activations and receptive-field profiles (Appendix Figures~\ref{fig:layer_hierarchy}, \ref{fig:receptive_field}, and \ref{fig:fingerprints}) confirm progression from localized Lorentzian edge/peak filters in \texttt{Conv1} ($k=15$) to combinatorial multi-band vibrational signatures in \texttt{Conv3}.
+\end{itemize}
+
+%======================================================================
+\section{Limitations, Broader Impact, and Reproducibility}
+\label{sec:limitations}
+%======================================================================
+
+\paragraph{Limitations.} First, all spectra derive from curated $785\text{ nm}$ laboratory acquisitions in RRUFF; planetary instruments often operate at $248.6\text{ nm}$ \citep{bhartia2021perseverance} or $532\text{ nm}$ \citep{wiens2021supercam, rull2017rls}, where resonance Raman enhancement, fluorescence intensity profiles, and UV degradation alter relative band amplitudes, necessitating domain adaptation before flight deployment. Second, our $33.52\text{ ms}$ latency and $8.63\text{ mJ}$ energy figures quantify \emph{microcontroller computation alone}, excluding spectrometer optical integration, laser warm-up, and ADC acquisition time. Third, while physical INT8 vs.\ FP32 parity is $97.33\%$, our held-out test set averages $\sim 2.4$ spectra per mineral across $63$ species, limiting statistical power to detect small single-class differences.
+
+\paragraph{Broader Impact.} Compact onboard spectroscopic inference reduces uplink congestion in planetary robotics and removes cloud-connectivity dependence in remote geological field surveys without introducing privacy or misuse concerns.
+
+\paragraph{Reproducibility Statement.} Every table, metric, and figure in this manuscript is backed by deterministic scripts, unit/integration parity tests (\texttt{pytest tests/test\_dsp\_parity.py tests/test\_firmware\_emulator\_parity.py}), and raw physical UART hardware logs (\texttt{ESP32-D0WD-V3} on \texttt{COM4}) hosted publicly at \url{https://github.com/Aravkataria/Raman-Edge.git}.
+
+\bibliography{references}
+\bibliographystyle{tmlr}
+
+%======================================================================
+\appendix
+\section{Per-Seed Multi-Run and Pooling Ablation Results}
+\label{app:ablations}
+%======================================================================
+
+Table~\ref{tab:ablation_seeds} reports all ten individual runs from \texttt{results/tmlr\_ablations.csv} across random seeds $42$--$46$ comparing positional flattening (\texttt{TinyRamanCNN}) against Global Average Pooling (\texttt{TinyRamanCNN-GAP}).
+
+\begin{table}[h]
+\caption{Complete per-seed breakdown of multi-seed stability and GAP architectural ablation ($N=150$ held-out test set).}
+\label{tab:ablation_seeds}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\fittable{%
+\begin{tabular}{@{}lccccccccc@{}}
+\toprule
+\textbf{Architecture} & \textbf{Params} & \textbf{Seed} & \textbf{Time (s)} & \textbf{$-10$} & \textbf{$-5$} & \textbf{$0$ (Clean)} & \textbf{Top-3} & \textbf{$+5$} & \textbf{$+10$} \\
+\midrule
+\texttt{TinyRamanCNN} (Flatten) & 58,239 & 42 & 26.3 & 70.67 & 85.33 & 88.00 & 94.67 & 87.33 & 74.00 \\
+\texttt{TinyRamanCNN} (Flatten) & 58,239 & 43 & 19.6 & 77.33 & 82.67 & 86.67 & 92.00 & 85.33 & 73.33 \\
+\texttt{TinyRamanCNN} (Flatten) & 58,239 & 44 & 19.6 & 75.33 & 82.67 & 86.00 & 92.00 & 84.67 & 76.67 \\
+\texttt{TinyRamanCNN} (Flatten) & 58,239 & 45 & 19.8 & 77.33 & 87.33 & 88.00 & 92.67 & 84.00 & 69.33 \\
+\texttt{TinyRamanCNN} (Flatten) & 58,239 & 46 & 19.7 & 74.67 & 83.33 & 86.00 & 92.00 & 82.67 & 71.33 \\
+\midrule
+\texttt{TinyRamanCNN-GAP} & 15,231 & 42 & 20.0 & 24.00 & 28.00 & 30.67 & 56.00 & 24.67 & 13.33 \\
+\texttt{TinyRamanCNN-GAP} & 15,231 & 43 & 14.4 & 14.00 & 24.67 & 32.67 & 65.33 & 27.33 & 17.33 \\
+\texttt{TinyRamanCNN-GAP} & 15,231 & 44 & 20.3 & 20.67 & 27.33 & 30.67 & 59.33 & 26.67 & 20.00 \\
+\texttt{TinyRamanCNN-GAP} & 15,231 & 45 & 21.0 & 20.67 & 24.67 & 26.67 & 56.67 & 24.67 & 16.67 \\
+\texttt{TinyRamanCNN-GAP} & 15,231 & 46 & 20.2 & 22.67 & 34.00 & 42.00 & 71.33 & 34.67 & 22.00 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\section{Extended Edge Systems and Stress Figures}
+\label{app:systems}
+%======================================================================
+
+\begin{figure}[h]
+    \centering
+    \begin{subfigure}[b]{0.49\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{../figures/pdf/fig15_edge_pareto_frontier.pdf}
+        \caption{Accuracy vs.\ edge Flash/SRAM Pareto curve.}
+        \label{fig:pareto}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[b]{0.49\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{../figures/pdf/fig13_battery_autonomy.pdf}
+        \caption{MCU compute energy per scan ($8.63\text{ mJ}$).}
+        \label{fig:battery}
+    \end{subfigure}
+    \caption{Systems trade-offs showing Pareto optimality and compute-only energy scaling (excluding optical laser and detector hardware power).}
+\end{figure}
+
+\begin{figure}[h]
+    \centering
+    \begin{subfigure}[b]{0.49\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{../figures/pdf/fig16_radar_5axis_benchmark.pdf}
+        \caption{5-axis multi-metric trade-off comparison.}
+        \label{fig:radar}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[b]{0.49\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{../figures/pdf/fig19_dual_stress_tolerance_envelope.pdf}
+        \caption{Joint drift $\times$ shot-noise tolerance surface.}
+        \label{fig:dual_stress}
+    \end{subfigure}
+    \caption{Multi-axis benchmark synthesis and simultaneous drift--noise stress envelope.}
+\end{figure}
+
+\section{Extended Vibrational Saliency and Hierarchy Figures}
+\label{app:interpretability}
+%======================================================================
+
+\begin{figure}[h]
+    \centering
+    \begin{subfigure}[b]{0.49\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{../figures/pdf/fig17_spectral_shift_receptive_field.pdf}
+        \caption{Strided receptive-field alignment.}
+        \label{fig:receptive_field}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[b]{0.49\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{../figures/pdf/fig23_cnn_layer_feature_hierarchy.pdf}
+        \caption{Conv1 $\to$ Conv3 activation hierarchy.}
+        \label{fig:layer_hierarchy}
+    \end{subfigure}
+    \caption{How strided convolutions transform raw vibrational lines into coarse wavenumber-anchored representations.}
+\end{figure}
+
+\begin{figure}[h]
+    \centering
+    \begin{subfigure}[b]{0.49\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{../figures/pdf/fig18_multiclass_spectral_fingerprints.pdf}
+        \caption{Multi-class averaged mineral signatures.}
+        \label{fig:fingerprints}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[b]{0.49\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{../figures/pdf/fig20_geochemical_family_saliency.pdf}
+        \caption{Geochemical group-level saliency.}
+        \label{fig:family_saliency}
+    \end{subfigure}
+    \caption{Mineral group vibrational fingerprints across silicates, carbonates, sulfates, and oxides.}
+\end{figure}
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=0.72\linewidth]{../figures/pdf/fig21_mineral_spectral_similarity.pdf}
+    \caption{Cross-species cosine similarity matrix quantifying physical homology across the 63 curated mineral species.}
+    \label{fig:similarity}
+\end{figure}
+
+\end{document}

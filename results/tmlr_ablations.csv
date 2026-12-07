@@ -1,0 +1,11 @@
+Architecture,Params,Seed,Train_Time_s,Acc_Shift_-10,Acc_Shift_-5,Acc_Shift_+0,Top3_Clean,MacroF1_Clean,Acc_Shift_+5,Acc_Shift_+10
+TinyRamanCNN (Flatten 32x22),58239,42,26.3,70.67,85.33,88.0,94.67,87.44,87.33,74.0
+TinyRamanCNN (Flatten 32x22),58239,43,19.6,77.33,82.67,86.67,92.0,84.9,85.33,73.33
+TinyRamanCNN (Flatten 32x22),58239,44,19.6,75.33,82.67,86.0,92.0,84.34,84.67,76.67
+TinyRamanCNN (Flatten 32x22),58239,45,19.8,77.33,87.33,88.0,92.67,86.47,84.0,69.33
+TinyRamanCNN (Flatten 32x22),58239,46,19.7,74.67,83.33,86.0,92.0,84.46,82.67,71.33
+TinyRamanCNN-GAP (GlobalAvgPool),15231,42,20.0,24.0,28.0,30.67,56.0,21.87,24.67,13.33
+TinyRamanCNN-GAP (GlobalAvgPool),15231,43,14.4,14.0,24.67,32.67,65.33,22.71,27.33,17.33
+TinyRamanCNN-GAP (GlobalAvgPool),15231,44,20.3,20.67,27.33,30.67,59.33,22.61,26.67,20.0
+TinyRamanCNN-GAP (GlobalAvgPool),15231,45,21.0,20.67,24.67,26.67,56.67,17.08,24.67,16.67
+TinyRamanCNN-GAP (GlobalAvgPool),15231,46,20.2,22.67,34.0,42.0,71.33,31.38,34.67,22.0
