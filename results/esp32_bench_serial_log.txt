@@ -1,0 +1,55 @@
+0, SPIWP:0xee
+clk_drv:0x00,q_drv:0x00,d_drv:0x00,cs0_drv:0x00,hd_drv:0x00,wp_drv:0x00
+mode:DIO, clock div:1
+load:0x3fff0030,len:4876
+ho 0 tail 12 room 4
+load:0x40078000,len:16532
+load:0x40080400,len:3500
+entry 0x400805b4
+==========================================================
+RAMAN-EDGE: Autonomous ESP32 Spectroscopy TinyML
+Hardware: Tensilica Xtensa LX6 @ 240 MHz
+Chemical Library: 63 Mineral & Chemical Classes
+Memory Mode: INT8 Fixed-Point (Zero Cloud Dependency)
+==========================================================
+[SETUP] Loaded embedded calibration spectrum: Actinolite
+[SETUP] System ready for spectral classification.
+Commands:
+'TEST'  -> Run full DSP + CNN classification on embedded spectrum
+'BENCH' -> Run 1,000 physical benchmark iterations with Mean +- Std Dev
+'SCAN'  -> Binary streaming mode (b'SCAN' + 1392 float32 payload)
+----------------------------------------------------------
+>>> Beginning On-Device Analysis Pipeline...
+=================== CLASSIFICATION REPORT ===================
+Predicted Chemical : Actinolite
+Ground Truth Label : Actinolite
+Status Match       : [SUCCESS] Exact Identification
+-------------------------------------------------------------
+Execution Latency Profile:
+- Cosmic Despiking     :   1012 us  (1.01 ms)
+- Baseline Correction  :   4453 us  (4.45 ms)
+- Savitzky-Golay & Norm:   1058 us  (1.06 ms)
+- INT8 1D-CNN Inference:  27473 us  (27.47 ms)
+TOTAL TIME ELAPSED       :  34003 us  (34.00 ms)
+Inference Throughput     : 29.4 scans/second
+=============================================================
+==========================================================
+STARTING PHYSICAL ESP32 HARDWARE BENCHMARK (1000 RUNS)
+Measuring full DSP + INT8 CNN latency, jitter, and throughput...
+==========================================================
+Progress:  250 / 1000 iterations completed...
+Progress:  500 / 1000 iterations completed...
+Progress:  750 / 1000 iterations completed...
+Progress: 1000 / 1000 iterations completed...
+================ PHYSICAL BENCHMARK RESULTS ================
+Target Hardware            : ESP32 Xtensa LX6 @ 240 MHz
+Total Benchmark Scans      : 1000
+Mean Despike Latency       : 1.02 ms (1017.3 us)
+Mean Baseline Latency      : 3.70 ms (3697.2 us)
+Mean SavGol+Norm Latency   : 1.35 ms (1346.3 us)
+Mean Physical Latency      : 27.46 ms (27461.9 us)
+Latency Standard Deviation : +- 0.00 ms (+- 5.0 us)
+Min / Max Hardware Latency : 27.45 ms / 27.47 ms
+Physical Edge Throughput   : 36.4 scans/second (CNN) | 29.8 scans/second (E2E)
+Mean E2E Pipeline Latency  : 33.52 ms (33522.7 us)
+============================================================

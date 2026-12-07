@@ -1,0 +1,11 @@
+Model,Correct_Predictions,Total_Samples,Accuracy_Pct,CI_Lower_95,CI_Upper_95,CI_Margin_95
+Tiny 1D-CNN (Embedded INT8),131,150,87.33,81.06,91.74,5.34
+Tiny 1D-CNN (Float32 ONNX),132,150,88.0,81.83,92.27,5.22
+Linear SVM (C=1.0),133,150,88.67,82.6,92.8,5.1
+"Linear SVM (Aug, C=1.0)",133,150,88.67,82.6,92.8,5.1
+RBF-SVM (C=50.0),134,150,89.33,83.38,93.33,4.98
+"RBF-SVM (Aug, C=50.0)",135,150,90.0,84.16,93.85,4.84
+Random Forest (100 Trees),129,150,86.0,79.54,90.66,5.56
+Cosine KNN (k=1),127,150,84.67,78.04,89.56,5.76
+Lag-Search SAM,109,150,72.67,65.04,79.17,7.07
+PLS-DA (35 LVs),98,150,65.33,57.42,72.48,7.53

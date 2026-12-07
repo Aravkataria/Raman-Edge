@@ -1,0 +1,6 @@
+Stage,Stage_Type,Latency_us,Latency_ms,Percentage_Total_Time,Hardware_Target
+Cosmic Ray Despiking,DSP (Whitaker-Hayes Modified Z-Score),1017.3,1.02,3.03,ESP32-D0WD-V3 Xtensa LX6 @ 240 MHz
+Fluorescence Baseline Removal,DSP (5th-Order ModPoly 10 Iterations),3697.2,3.7,11.03,ESP32-D0WD-V3 Xtensa LX6 @ 240 MHz
+Savitzky-Golay & INT8 Normalization,"DSP (Window 11 Degree 3 + [0,127] Scale)",1346.3,1.35,4.02,ESP32-D0WD-V3 Xtensa LX6 @ 240 MHz
+INT8 1D-CNN Inference,Fixed-Point Neural Network (3 Conv + 2 FC),27461.9,27.46,81.92,ESP32-D0WD-V3 Xtensa LX6 @ 240 MHz
+Total In-Situ Analysis Pipeline,End-to-End Edge Execution (1000-Run Mean),33522.7,33.52,100.0,ESP32-D0WD-V3 Xtensa LX6 @ 240 MHz

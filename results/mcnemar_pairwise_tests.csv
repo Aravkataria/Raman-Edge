@@ -1,0 +1,10 @@
+Model_A,Model_B,Both_Correct,A_Only_Correct,B_Only_Correct,Both_Wrong,Total_Discordant,Exact_McNemar_p
+Tiny 1D-CNN (Embedded INT8),Tiny 1D-CNN (Float32 ONNX),130,1,2,17,3,1.0
+Tiny 1D-CNN (Embedded INT8),Linear SVM (C=1.0),129,2,4,15,6,0.6875
+Tiny 1D-CNN (Embedded INT8),RBF-SVM (C=50.0),128,3,6,13,9,0.5078
+Tiny 1D-CNN (Embedded INT8),Lag-Search SAM (+-5 bins),105,26,4,15,30,0.0001
+Tiny 1D-CNN (Embedded INT8),PLS-DA (35 components),97,34,1,18,35,0.0
+Tiny 1D-CNN (Embedded INT8),Cosine KNN (k=1),124,7,3,16,10,0.3438
+Tiny 1D-CNN (Embedded INT8),Random Forest (100 trees),124,7,5,14,12,0.7744
+Tiny 1D-CNN (Embedded INT8),"Linear SVM (Aug, C=1.0)",129,2,4,15,6,0.6875
+Tiny 1D-CNN (Embedded INT8),"RBF-SVM (Aug, C=50.0)",128,3,7,12,10,0.3438

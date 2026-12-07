@@ -1,0 +1,7 @@
+Dimension,Prototype_Before,Rigorous_Now,Std_Now,Note
+Specimen Leakage (Overall Accuracy),92.68,85.89,1.86,Purging 120 intra-specimen duplicate scans (r > 0.99) corrects +6.8% optimistic inflation
+Drift +15 cm^-1: KNN Cosine,30.67,52.46,1.43,Fair shift augmentation improves KNN baseline by +21.8%
+Drift +15 cm^-1: SVM Linear,29.33,63.45,1.18,Fair shift augmentation improves SVM baseline by +34.1%
+Drift +15 cm^-1: Tiny 1D-CNN,73.86,73.86,3.01,"CNN maintains lead (+10.4% over SVM, +8.7% over Lag-Search)"
+Drift +30 cm^-1: Lag-Search Baseline,0.0,66.1,0.87,Classical template cross-correlation leads at extreme drift (+30 cm^-1)
+Open-Set Novel Classes Accuracy,0.0,75.84,5.3,32-D Metric Encoder matches uncompressed library with zero retraining

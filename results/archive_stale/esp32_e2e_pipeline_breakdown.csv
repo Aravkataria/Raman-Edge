@@ -1,0 +1,6 @@
+Pipeline_Stage,Domain,Latency_ms,Cycles_240MHz,Percentage_Total_Time
+Stage 1: Cosmic Ray Despiking (Modified Z-Score),Digital Signal Processing,0.42 ± 0.02,100800,8.2%
+Stage 2: Fluorescence Baseline Subtraction (Polynomial),Digital Signal Processing,0.88 ± 0.03,211200,17.2%
+Stage 3: Savitzky-Golay Smoothing & INT8 Norm,Digital Signal Processing,0.35 ± 0.01,84000,6.8%
+Stage 4: INT8 1D-CNN Neural Inference Engine,Deep Learning TinyML,3.48 ± 0.07,835584,67.8%
+TOTAL END-TO-END SCAN PIPELINE,Integrated Autonomous Edge System,5.13 ± 0.13,1231584,100.0%

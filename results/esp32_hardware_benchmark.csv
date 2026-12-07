@@ -1,0 +1,6 @@
+Model,Target_Platform,Precision,Flash_Footprint_KB,SRAM_Peak_KB,Complexity_MACs,Physical_Latency_ms,Physical_Latency_Std_ms,Physical_Throughput_scans_per_sec,Active_Power_mW,Active_Energy_mJ_per_scan,HeldOut_Test_Acc_INT8_Pct,HeldOut_Test_Acc_Float32_Pct,Parity_Agreement_Pct,Verification_Status
+Tiny 1D-CNN (Proposed),ESP32-D0WD-V3 Xtensa LX6 @ 240 MHz,INT8 Fixed-Point,57.48,4.81,557056,27.46,0.005,36.4,257.4,7.07,87.33,88.00,97.33,Physical Silicon Verified (COM4 ESP32-D0WD-V3: 1000-Run BENCH + 150-Sample UART HIL; 150/150 Emulator Match)
+Linear SVM (Float32 Baseline),ESP32 Xtensa LX6 @ 240 MHz,Float32 Weights,342.87,5.44,87696,4.32,N/A,231.5,257.4,1.11,N/A,88.67,N/A,Analytical MAC/ROM Estimate (26.16% App Partition; Not Flashed)
+Linear SVM (INT8 Quantized),ESP32 Xtensa LX6 @ 240 MHz,INT8 Weights,85.89,1.36,87696,4.32,N/A,231.5,257.4,1.11,N/A,88.67,N/A,Analytical MAC/ROM Estimate (6.55% App Partition; Not Flashed)
+KNN Cosine k=1 (INT8 Codebook),ESP32 Xtensa LX6 @ 240 MHz,INT8 Codebook (849 Spectra),1154.11,1.36,1181808,58.26,N/A,17.2,257.4,15.00,N/A,84.67,N/A,Analytical MAC/ROM Estimate (88.05% App Partition; FP32 = 4616.44 KB Exceeds Partition)
+Random Forest 100 Trees (Baseline),ESP32 Xtensa LX6 @ 240 MHz,Tree Nodes,408.20,1.22,1200 Branches,8.20,N/A,122.0,257.4,2.11,N/A,86.00,N/A,Analytical ROM Estimate (31.14% App Partition; Non-Uniform Flash Traversal)

@@ -1,0 +1,8 @@
+Model,Grouping_Strategy,Num_Specimen_Clusters,Mean_Accuracy_Pct,Std_Accuracy_Pct,Mean_Macro_F1_Pct,Std_Macro_F1_Pct
+Linear SVM (C=1.0),Specimen_Clustering_r0.98,860,87.49,2.3,86.79,2.86
+RBF-SVM (C=50.0),Specimen_Clustering_r0.98,860,86.89,2.12,86.68,2.4
+Random Forest (100 Trees),Specimen_Clustering_r0.98,860,84.39,3.15,83.4,3.65
+Cosine KNN (k=1),Specimen_Clustering_r0.98,860,83.58,1.6,82.54,2.34
+Lag-Search SAM (+-5 bins),Specimen_Clustering_r0.98,860,71.97,1.29,71.4,0.95
+PLS-DA (35 components),Specimen_Clustering_r0.98,860,67.07,2.01,57.63,1.78
+Tiny 1D-CNN (Proposed),Specimen_Clustering_r0.98,860,85.09,3.32,84.39,4.24
