@@ -6,7 +6,10 @@
 [![Deployment](https://img.shields.io/badge/Inference-100%25%20Offline%20Edge%20AI-success.svg)]()
 [![Dataset](https://img.shields.io/badge/Dataset-NASA%20InVADER%20%2F%20RRUFF-9cf.svg)](https://rruff.info/)
 [![Figures](https://img.shields.io/badge/Publication%20Figures-23%20Vector%20PDFs-brightgreen.svg)](paper/figures/)
+[![ChemRxiv Preprint](https://img.shields.io/badge/ChemRxiv-10.26434%2Fchemrxiv.15013596%2Fv1-blue.svg)](https://doi.org/10.26434/chemrxiv.15013596/v1)
 
+> **Preprint Paper:** Read the manuscript on **[ChemRxiv (DOI: 10.26434/chemrxiv.15013596/v1)](https://doi.org/10.26434/chemrxiv.15013596/v1)** or browse [paper/MANUSCRIPT.md](paper/MANUSCRIPT.md) and the LaTeX source in [paper/arxiv/](paper/arxiv/main.tex).
+>
 > **An end-to-end TinyML and chemometric pipeline evaluating fixed-point 1D-CNN inference and on-device signal processing across 63 RRUFF mineral classes (including polymorphs and isomorphous solid-solution series) on an ESP32 microcontroller with zero cloud dependency.**
 
 ---
@@ -178,4 +181,22 @@ python scripts/evaluate_statistical_rigor.py
 ### 4. Regenerate All 23 Vector Figures
 ```powershell
 python scripts/build_publication_figures.py
+```
+
+---
+
+## Citation
+
+If you use this codebase, firmware, or benchmark results, please cite the ChemRxiv preprint:
+
+```bibtex
+@article{kataria2026ramanedge,
+  author  = {Kataria, Arav},
+  title   = {Raman-Edge: Embedded In-Situ Mineral Raman Spectroscopy via Boundary-Aligned INT8 1D-CNNs on Resource-Constrained Microcontrollers},
+  journal = {ChemRxiv},
+  year    = {2026},
+  month   = {12},
+  doi     = {10.26434/chemrxiv.15013596/v1},
+  url     = {https://doi.org/10.26434/chemrxiv.15013596/v1}
+}
 ```

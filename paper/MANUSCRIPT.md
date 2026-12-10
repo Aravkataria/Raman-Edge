@@ -1,5 +1,6 @@
 # Raman-Edge: Embedded In-Situ Mineral Raman Spectroscopy via Boundary-Aligned INT8 1D-CNNs on Resource-Constrained Microcontrollers
 
+> **Published Preprint (ChemRxiv):** [https://doi.org/10.26434/chemrxiv.15013596/v1](https://doi.org/10.26434/chemrxiv.15013596/v1)
 > **Preprint LaTeX Source:** [`paper/arxiv/main.tex`](arxiv/main.tex) and [`paper/arxiv/references.bib`](arxiv/references.bib) using [`tmlr.sty`](arxiv/tmlr.sty) / [`tmlr.bst`](arxiv/tmlr.bst) (`[preprint]` mode).
 > **Repository:** <https://github.com/Aravkataria/Raman-Edge.git>
 
